@@ -42,6 +42,10 @@ class Progress extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Engine and horn sounds.
+  bool get soundOn => _prefs.getBool('soundOn') ?? true;
+  set soundOn(bool v) => _prefs.setBool('soundOn', v);
+
   /// Steer by tilting the phone (on by default).
   bool get tiltSteering => _prefs.getBool('tiltSteering') ?? true;
   set tiltSteering(bool v) => _prefs.setBool('tiltSteering', v);

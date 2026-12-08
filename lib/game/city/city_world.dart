@@ -814,6 +814,12 @@ class CityWorld {
   void _say(Agent a, String text) {
     a.bubbleCooldown = 4;
     bubbles.add(Bubble(text, a.pos));
+    if (text.startsWith('Pom') ||
+        text.startsWith('Peep') ||
+        text.startsWith('Paa')) {
+      final big = a.kind.name == 'bus' || a.kind.name == 'truck';
+      events.add(big ? 'honk_big' : 'honk');
+    }
   }
 
   String _pick(List<String> options) => options[rng.nextInt(options.length)];

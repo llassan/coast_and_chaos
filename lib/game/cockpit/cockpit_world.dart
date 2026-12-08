@@ -706,7 +706,14 @@ class CockpitWorld {
   void _say(TrafficVehicle v, String text) {
     v.bubbleCooldown = 5;
     bubbles.add(CockpitBubble(text, v));
+    if (_isHonk(text)) {
+      final big = v.kind == TrafficKind.truck || v.kind == TrafficKind.bus;
+      events.add(big ? 'honk_big' : 'honk');
+    }
   }
+
+  static bool _isHonk(String t) =>
+      t.startsWith('Pom') || t.startsWith('Peep') || t.startsWith('Paa');
 
   String _pick(List<String> o) => o[rng.nextInt(o.length)];
 }

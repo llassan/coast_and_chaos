@@ -9,6 +9,7 @@ import '../game/city/city_painter.dart';
 import '../game/city/city_world.dart';
 import '../game/cockpit/cockpit_painter.dart';
 import '../game/cockpit/cockpit_world.dart';
+import '../game/audio.dart';
 import '../game/tilt.dart';
 import '../game/coast/coast_painter.dart';
 import '../game/coast/coast_world.dart';
@@ -33,7 +34,7 @@ class DriveScreen extends StatefulWidget {
 }
 
 class _DriveScreenState extends State<DriveScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final CityWorld city = CityWorld(widget.car);
   late final CoastWorld coast = CoastWorld(widget.car);
   late final CockpitWorld cockpit = CockpitWorld(widget.car, widget.road);
@@ -52,12 +53,19 @@ class _DriveScreenState extends State<DriveScreen>
   bool _tiltLaneHeld = false;
   double _tiltWait = 0; // seconds waited for a first sensor reading
 
+  final audio = GameAudio.instance;
+  double _throttle = 0;
+  double _hornTimer = 0;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ticker = createTicker(_tick)..start();
+    audio.init();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final progress = ProgressScope.of(context);
+      audio.muted = !progress.soundOn;
       _setTilt(progress.tiltSteering, save: false);
       if (!progress.controlsHintSeen) {
         setState(() => showHint = true);
@@ -74,9 +82,14 @@ class _DriveScreenState extends State<DriveScreen>
         ? 1 / 60
         : (now - _last).inMicroseconds / 1e6;
     _last = now;
-    if (paused) return;
+    if (paused) {
+      audio.stopDriving();
+      return;
+    }
     final step = min(dt, 1 / 30);
     _updateTilt(step);
+    // Keep the horn sounding while held, and for a short blast on a tap.
+    if (input.horn || input.hornTapped) _hornTimer = 0.22;
     final List<String> events;
     switch (view) {
       case DriveView.topDown:
@@ -96,12 +109,56 @@ class _DriveScreenState extends State<DriveScreen>
         case 'horn':
         case 'lane':
           HapticFeedback.selectionClick();
+        case 'honk':
+          audio.trafficHorn();
+        case 'honk_big':
+          audio.trafficHorn(big: true);
         case 'landmark':
           HapticFeedback.lightImpact();
       }
     }
     events.clear();
+    _updateSound(step);
     frame.value++;
+  }
+
+  /// Engine note follows RPM; top-down and side views fake a gearbox from
+  /// road speed since their worlds have no engine model.
+  void _updateSound(double dt) {
+    _hornTimer -= dt;
+    _throttle += ((input.gas ? 1.0 : 0.0) - _throttle) * min(1, dt * 6);
+    final double rpm;
+    if (view == DriveView.cockpit) {
+      rpm = cockpit.rpm;
+    } else {
+      final kmh = view == DriveView.topDown ? city.speedKmh : coast.speedKmh;
+      if (kmh < 2) {
+        rpm = 900 + 700 * _throttle;
+      } else {
+        final gearSpan = max(20.0, widget.car.maxKmh / 4);
+        final inGear = (kmh / gearSpan) % 1.0;
+        rpm = 1500 + inGear * 3200 + 400 * _throttle;
+      }
+    }
+    audio.update(
+      dt: dt,
+      rpmRatio: rpm / 1500,
+      throttle: _throttle,
+      hornHeld: _hornTimer > 0,
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && !paused) {
+      setState(() => paused = true);
+    }
+  }
+
+  void _toggleSound() {
+    final progress = ProgressScope.of(context);
+    progress.soundOn = !progress.soundOn;
+    setState(() => audio.muted = !progress.soundOn);
   }
 
   void _saveDistance() {
@@ -120,6 +177,8 @@ class _DriveScreenState extends State<DriveScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    audio.stopDriving();
     tilt.stop();
     _ticker.dispose();
     frame.dispose();
@@ -652,6 +711,19 @@ class _DriveScreenState extends State<DriveScreen>
                     ),
                     onPressed: () => setState(() => paused = false),
                     child: const Text('Resume'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _toggleSound,
+                    icon: Icon(
+                      audio.muted
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                    ),
+                    label: Text(audio.muted ? 'Sound: off' : 'Sound: on'),
                   ),
                 ),
                 const SizedBox(height: 8),
