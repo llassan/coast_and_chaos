@@ -229,7 +229,14 @@ class DriveInput {
   bool rightTapped = false;
   bool hornTapped = false;
 
-  double get steer => (right ? 1.0 : 0.0) - (left ? 1.0 : 0.0);
+  /// Analog steering from tilting the phone, -1..1 (used when enabled).
+  double tilt = 0;
+  bool tiltEnabled = false;
+
+  /// Held keys/buttons win over tilt, so the keyboard still works.
+  double get steer => left || right
+      ? (right ? 1.0 : 0.0) - (left ? 1.0 : 0.0)
+      : (tiltEnabled ? tilt : 0.0);
 
   void clear() {
     left = right = gas = brake = horn = false;

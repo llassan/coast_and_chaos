@@ -9,6 +9,7 @@ import '../game/city/city_painter.dart';
 import '../game/city/city_world.dart';
 import '../game/cockpit/cockpit_painter.dart';
 import '../game/cockpit/cockpit_world.dart';
+import '../game/tilt.dart';
 import '../game/coast/coast_painter.dart';
 import '../game/coast/coast_world.dart';
 import '../state/progress.dart';
@@ -46,12 +47,18 @@ class _DriveScreenState extends State<DriveScreen>
   double _savedCity = 0, _savedCoast = 0, _savedHighway = 0;
   final _focus = FocusNode();
 
+  final tilt = TiltSteering();
+  bool tiltOn = false;
+  bool _tiltLaneHeld = false;
+  double _tiltWait = 0; // seconds waited for a first sensor reading
+
   @override
   void initState() {
     super.initState();
     _ticker = createTicker(_tick)..start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final progress = ProgressScope.of(context);
+      _setTilt(progress.tiltSteering, save: false);
       if (!progress.controlsHintSeen) {
         setState(() => showHint = true);
         progress.controlsHintSeen = true;
@@ -69,6 +76,7 @@ class _DriveScreenState extends State<DriveScreen>
     _last = now;
     if (paused) return;
     final step = min(dt, 1 / 30);
+    _updateTilt(step);
     final List<String> events;
     switch (view) {
       case DriveView.topDown:
@@ -112,10 +120,52 @@ class _DriveScreenState extends State<DriveScreen>
 
   @override
   void dispose() {
+    tilt.stop();
     _ticker.dispose();
     frame.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _setTilt(bool on, {bool save = true}) {
+    if (save) ProgressScope.of(context).tiltSteering = on;
+    input.left = input.right = false;
+    _tiltWait = 0;
+    on ? tilt.start() : tilt.stop();
+    setState(() => tiltOn = on);
+  }
+
+  void _updateTilt(double dt) {
+    if (!tiltOn) {
+      input.tiltEnabled = false;
+      return;
+    }
+    if (!tilt.hasData) {
+      // No accelerometer (desktop, some simulators): fall back to buttons.
+      _tiltWait += dt;
+      if (_tiltWait > 1.5) {
+        tilt.stop();
+        setState(() => tiltOn = false);
+      }
+      return;
+    }
+    tilt.update(dt);
+    input
+      ..tiltEnabled = true
+      ..tilt = tilt.value;
+    // Side view has lanes, not a wheel: a firm tilt hops lanes.
+    if (view == DriveView.side) {
+      if (!_tiltLaneHeld && tilt.value.abs() > 0.45) {
+        _tiltLaneHeld = true;
+        if (tilt.value < 0) {
+          input.leftTapped = true;
+        } else {
+          input.rightTapped = true;
+        }
+      } else if (tilt.value.abs() < 0.2) {
+        _tiltLaneHeld = false;
+      }
+    }
   }
 
   void _switchView(DriveView to) {
@@ -551,10 +601,12 @@ class _DriveScreenState extends State<DriveScreen>
           ),
           child: Text(
             switch (view) {
-              DriveView.topDown => 'Steer with ◀ ▶ on the left.\nGas and brake on the right. Hold brake to reverse.\nHonk your way through!',
+              DriveView.topDown =>
+                '${tiltOn ? 'Tilt the phone like a steering wheel.' : 'Steer with ◀ ▶ on the left.'}\nGas and brake on the right. Hold brake to reverse.\nHonk your way through!',
               DriveView.side =>
-                'Cruise with gas and brake.\n▲ ▼ change lanes. Enjoy the view.',
-              DriveView.cockpit => 'Steer with ◀ ▶. Keep left, overtake on the right.\nWatch for scooters filtering past you.',
+                'Cruise with gas and brake.\n${tiltOn ? 'Tilt firmly left or right to change lanes.' : '▲ ▼ change lanes.'} Enjoy the view.',
+              DriveView.cockpit =>
+                '${tiltOn ? 'Tilt the phone like a steering wheel.' : 'Steer with ◀ ▶.'} Keep left, overtake on the right.\nWatch for scooters filtering past you.',
             },
             textAlign: TextAlign.center,
             style: const TextStyle(
@@ -629,27 +681,37 @@ class _DriveScreenState extends State<DriveScreen>
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          _HoldButton(
-            icon: view != DriveView.side
-                ? Icons.arrow_back_rounded
-                : Icons.keyboard_arrow_up_rounded,
-            label: view != DriveView.side ? 'Steer left' : 'Far lane',
-            onChanged: (v) {
-              input.left = v;
-              if (v) input.leftTapped = true;
-            },
-          ),
-          const SizedBox(width: 14),
-          _HoldButton(
-            icon: view != DriveView.side
-                ? Icons.arrow_forward_rounded
-                : Icons.keyboard_arrow_down_rounded,
-            label: view != DriveView.side ? 'Steer right' : 'Near lane',
-            onChanged: (v) {
-              input.right = v;
-              if (v) input.rightTapped = true;
-            },
-          ),
+          if (tiltOn)
+            _TiltWheel(tilt: tilt, frame: frame, onTap: () => _setTilt(false))
+          else ...[
+            _HoldButton(
+              icon: view != DriveView.side
+                  ? Icons.arrow_back_rounded
+                  : Icons.keyboard_arrow_up_rounded,
+              label: view != DriveView.side ? 'Steer left' : 'Far lane',
+              onChanged: (v) {
+                input.left = v;
+                if (v) input.leftTapped = true;
+              },
+            ),
+            const SizedBox(width: 14),
+            _HoldButton(
+              icon: view != DriveView.side
+                  ? Icons.arrow_forward_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              label: view != DriveView.side ? 'Steer right' : 'Near lane',
+              onChanged: (v) {
+                input.right = v;
+                if (v) input.rightTapped = true;
+              },
+            ),
+            const SizedBox(width: 10),
+            _roundButton(
+              Icons.screen_rotation_rounded,
+              'Steer by tilting',
+              () => _setTilt(true),
+            ),
+          ],
           const Spacer(),
           _HoldButton(
             icon: Icons.campaign_rounded,
@@ -777,4 +839,95 @@ class _HoldButtonState extends State<_HoldButton> {
       ),
     );
   }
+}
+
+/// Shows the current tilt as a turning steering wheel. Tap to switch back
+/// to on-screen buttons.
+class _TiltWheel extends StatelessWidget {
+  const _TiltWheel({
+    required this.tilt,
+    required this.frame,
+    required this.onTap,
+  });
+  final TiltSteering tilt;
+  final ValueNotifier<int> frame;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Tilt steering on. Tap to use buttons',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ValueListenableBuilder(
+              valueListenable: frame,
+              builder: (_, _, _) => Transform.rotate(
+                angle: tilt.value * 1.6,
+                child: const CustomPaint(
+                  size: Size(78, 78),
+                  painter: _WheelPainter(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Text(
+                'TILT · tap for buttons',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WheelPainter extends CustomPainter {
+  const _WheelPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.width / 2;
+    final rim = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = r * 0.2
+      ..color = const Color(0xE6222222);
+    canvas.drawCircle(c, r * 0.88, Paint()..color = const Color(0x33000000));
+    canvas.drawCircle(c, r * 0.88, rim);
+    final spoke = Paint()
+      ..strokeWidth = r * 0.16
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xE6333333);
+    canvas.drawLine(c, c.translate(-r * 0.8, 0), spoke);
+    canvas.drawLine(c, c.translate(r * 0.8, 0), spoke);
+    canvas.drawLine(c, c.translate(0, r * 0.8), spoke);
+    canvas.drawCircle(c, r * 0.24, Paint()..color = const Color(0xFF444444));
+    // Top marker so the rotation is easy to read.
+    canvas.drawRect(
+      Rect.fromCenter(
+        center: c.translate(0, -r * 0.88),
+        width: r * 0.16,
+        height: r * 0.22,
+      ),
+      Paint()..color = const Color(0xFFFF8F00),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

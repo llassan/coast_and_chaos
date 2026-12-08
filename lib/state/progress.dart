@@ -42,6 +42,10 @@ class Progress extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Steer by tilting the phone (on by default).
+  bool get tiltSteering => _prefs.getBool('tiltSteering') ?? true;
+  set tiltSteering(bool v) => _prefs.setBool('tiltSteering', v);
+
   bool get controlsHintSeen => _prefs.getBool('hintSeen') ?? false;
   set controlsHintSeen(bool v) => _prefs.setBool('hintSeen', v);
 
